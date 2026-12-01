@@ -6,6 +6,8 @@ use App\Models\kunjungan;
 use App\Models\obat;
 use App\Models\siswa;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class KunjunganController extends Controller
 {
@@ -33,7 +35,19 @@ class KunjunganController extends Controller
             'jumlah_obat' => 'required|integer|min:1',
         ]);
 
-        kunjungan::create($validatedData);
+        DB::transaction(function () use ($validatedData) {
+            $obat = obat::whereKey($validatedData['obat_id'])->lockForUpdate()->firstOrFail();
+            $jumlahObat = (int) $validatedData['jumlah_obat'];
+
+            if ($jumlahObat > $obat->jumlah_stok) {
+                throw ValidationException::withMessages([
+                    'jumlah_obat' => "Jumlah obat melebihi stok yang tersedia ({$obat->jumlah_stok}).",
+                ]);
+            }
+
+            kunjungan::create($validatedData);
+            $obat->decrement('jumlah_stok', $jumlahObat);
+        });
 
         return redirect()->route('kunjungan.index')->with('success', 'Kunjungan berhasil ditambahkan.');
     }
@@ -62,14 +76,52 @@ class KunjunganController extends Controller
             'jumlah_obat' => 'required|integer|min:1',
         ]);
 
-        $kunjungan->update($validatedData);
+        DB::transaction(function () use ($kunjungan, $validatedData) {
+            $oldObatId = (int) $kunjungan->obat_id;
+            $oldJumlahObat = (int) $kunjungan->jumlah_obat;
+            $newObatId = (int) $validatedData['obat_id'];
+            $newJumlahObat = (int) $validatedData['jumlah_obat'];
+
+            if ($oldObatId === $newObatId) {
+                $obat = obat::whereKey($newObatId)->lockForUpdate()->firstOrFail();
+                $stokTersedia = (int) $obat->jumlah_stok + $oldJumlahObat;
+
+                if ($newJumlahObat > $stokTersedia) {
+                    throw ValidationException::withMessages([
+                        'jumlah_obat' => "Jumlah obat melebihi stok yang tersedia ({$stokTersedia}).",
+                    ]);
+                }
+
+                $obat->update([
+                    'jumlah_stok' => $stokTersedia - $newJumlahObat,
+                ]);
+            } else {
+                $oldObat = obat::whereKey($oldObatId)->lockForUpdate()->firstOrFail();
+                $oldObat->increment('jumlah_stok', $oldJumlahObat);
+
+                $newObat = obat::whereKey($newObatId)->lockForUpdate()->firstOrFail();
+                if ($newJumlahObat > $newObat->jumlah_stok) {
+                    throw ValidationException::withMessages([
+                        'jumlah_obat' => "Jumlah obat melebihi stok yang tersedia ({$newObat->jumlah_stok}).",
+                    ]);
+                }
+
+                $newObat->decrement('jumlah_stok', $newJumlahObat);
+            }
+
+            $kunjungan->update($validatedData);
+        });
 
         return redirect()->route('kunjungan.index')->with('success', 'Kunjungan berhasil diperbarui.');
     }
 
     public function destroy(kunjungan $kunjungan)
     {
-        $kunjungan->delete();
+        DB::transaction(function () use ($kunjungan) {
+            $obat = obat::whereKey($kunjungan->obat_id)->lockForUpdate()->firstOrFail();
+            $obat->increment('jumlah_stok', (int) $kunjungan->jumlah_obat);
+            $kunjungan->delete();
+        });
 
         return redirect()->route('kunjungan.index')->with('success', 'Kunjungan berhasil dihapus.');
     }

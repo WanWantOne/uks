@@ -29,5 +29,13 @@ class kunjungan extends Model
     {
         return $this->belongsTo(obat::class);
     }
+
+    private static $rules = [
+        'siswa_id' => 'required|exists:siswas,id',
+        'obat_id' => 'required|exists:obats,id',
+        'tanggal_kunjungan' => 'required|date',
+        'keluhan' => 'required|string|max:255',
+        'jumlah_obat' => 'required|integer|min:1',
+    ];
     
 }
